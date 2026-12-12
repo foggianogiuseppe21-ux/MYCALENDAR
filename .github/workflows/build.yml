@@ -1,0 +1,85 @@
+name: Build APK
+
+on:
+  push:
+    paths:
+      - '*.zip'
+      - '.github/workflows/build.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Scarica il repository
+        uses: actions/checkout@v4
+
+      - name: Estrai lo ZIP e individua il progetto
+        run: |
+          ZIP=$(ls -1 *.zip 2>/dev/null | head -n 1)
+          if [ -z "$ZIP" ]; then
+            echo "Nessun file .zip nella radice del repository"
+            exit 1
+          fi
+          echo "Uso lo ZIP: $ZIP"
+          unzip -q "$ZIP" -d project
+          SETTINGS=$(find project -maxdepth 3 -name 'settings.gradle.kts' | head -n 1)
+          if [ -z "$SETTINGS" ]; then
+            echo "settings.gradle.kts non trovato. Struttura estratta:"
+            find project -maxdepth 3
+            exit 1
+          fi
+          DIR=$(dirname "$SETTINGS")
+          echo "PROJECT_DIR=$DIR" >> "$GITHUB_ENV"
+          echo "Progetto in: $DIR"
+          ls -la "$DIR"
+
+      - name: Configura Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Configura Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Installa Gradle 8.10.2
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+
+      - name: Compila l'APK debug
+        run: |
+          cd "$PROJECT_DIR"
+          gradle assembleDebug --stacktrace
+
+      - name: Verifica e rinomina l'APK
+        run: |
+          APK="$PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk"
+          if [ ! -f "$APK" ]; then
+            echo "APK non trovato. File APK presenti:"
+            find "$PROJECT_DIR" -name '*.apk'
+            exit 1
+          fi
+          cp "$APK" mycalendar-debug.apk
+          ls -l mycalendar-debug.apk
+
+      - name: Pubblica l'APK come Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mycalendar-debug-apk
+          path: mycalendar-debug.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Pubblica l'APK anche nelle Release (download diretto)
+        continue-on-error: true
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: mycalendar build ${{ github.run_number }}
+          files: mycalendar-debug.apk
